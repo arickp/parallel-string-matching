@@ -2,6 +2,8 @@
 
 Serial and OpenMP implementations of Knuth-Morris-Pratt (KMP) text search in C. Both report one-based line and byte-column positions, including overlapping matches. The project connects string-search algorithms with work decomposition, concurrency, and correctness testing.
 
+[Historical write-up (PDF)](docs/historical-report.pdf) - the original seven-page report, with student ID and course headers removed. It documents the historical implementation and measurements; the restored code differs as explained below.
+
 ## Build and run
 
 Requires a C compiler, Make, Python 3.8+ for tests, and an OpenMP runtime.
