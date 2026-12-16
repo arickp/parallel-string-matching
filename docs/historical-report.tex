@@ -1,0 +1,211 @@
+\documentclass[12pt]{article}
+\usepackage{fancyhdr}
+\usepackage{setspace}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{fullpage}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage[table]{xcolor}
+\usepackage{siunitx}
+\setlength{\headheight}{15.5pt}
+\setlength{\headsep}{18pt}
+\pagestyle{fancy}
+\lhead{\textbf {Eric Popelka}}
+\rhead{\textbf {Parallel String Matching}}
+\title{Parallel String Matching}
+\author{Eric Popelka}
+\date{May 10, 2010}
+
+\begin{document}
+\begin{doublespace}
+\maketitle
+\section{Introduction}
+    In this project, a parallel version of Knuth-Morris-Pratt (KMP) string matching
+algorithm is described. A C implementation using OpenMP is presented, and its
+performance time is analyzed. The parallel algorithm is compared against the
+serial version, as well as other parallel solutions to string matching.
+\section{Serial Algorithms}
+    String matching is a fairly straightforward task. Given a pattern $P$ with length $m$,
+    we wish to find all occurrences of it in a text $T$ with length $n$.
+
+    A na\"{i}ve approach would be to take every character of the text and check if that character,
+    and all the ones following it, are equivalent to $P$. This is $\Theta((n - m + 1)m)$ in the worst case.
+Additionally, this algorithm often requires one to rewind the input stream when a match partially
+fails. Rewinding a stream often incurs performance penalties at the I/O level. A slightly better approach is to build a finite-state automaton from the pattern $P$. This approach fixes the problem
+of stream rewinding. However, the alphabet $\Sigma$ must be known when building the transition function $\delta$
+for the automaton, and the running time to build said function is $\Theta(m^3|\Sigma|)$ \cite{CLRS}.
+
+    The Knuth-Morris-Pratt algorithm provides a linear-time solution to string matching, and
+does not require stream rewinding, nor the alphabet $\Sigma$ to be known. It prevents the need
+to backtrack by computing a prefix function $\pi$ before searching the text. The prefix function
+answers the question, ``Given a partially failed string matching, is there any opportunity to
+recover, since part of the text is a prefix of itself?'' Unless $P$ has high periodicity (i.e., the string consists of repeating substrings), the values returned by this function
+are often zero or one. Regardless, those values greater than zero are what prevent the string matching
+routine from needing to backtrack. KMP, then, takes $\Theta(m)$ time to compute the prefix function
+and $\Theta(n)$ time to find matches to the pattern \cite{CLRS}.
+\section{Parallel KMP}
+    KMP consists of two steps, which must be performed one after the other:
+    \begin{enumerate}
+    \item Build the prefix function $\pi$
+    \item Scan the input text $T$ for matches to $P$
+    \end{enumerate}
+     A parallel version of the first step is not immediately clear. Because the algorithm scans the pattern $P$ from left to
+right and tries to find repeating substrings at the beginning of the string, each value in
+$\pi$ depends on the previous value.
+
+    The second step is easier to parallelize:
+one can use domain decomposition to divide the input into chunks and have each processor search for the pattern in those chunks \cite{WA}. The only major
+caveat is that one does not want to divide the input such that part of a potential match to $P$ lies
+in one chunk, and the other part in another chunk. This problem can be avoided by giving chunks of size $\lceil\frac{n}{p}\rceil + m - 1$ to each processor $p$, as opposed to chunks of size $\lceil\frac{n}{p}\rceil$. In a message passing environment, one could also have processors that witnessed $m - \epsilon$  $(1 \le \epsilon < m)$ characters of a match ask its neighbor for its chunk's first $\epsilon$ characters \cite{EG}.
+
+    In this project, efforts focused on parellelizing the second step (input scanning), rather than the first step (building the prefix function). A justification is that, in general, $n >> m$. In other words, the pattern is usually small, so the first step should barely take any time. Most of the algorithm's time will be spent in the second step.
+
+    Most pseudo-code descriptions of KMP have the program output each match's offset from the beginning of $T$. Often times, users are more interested in the line number and column offset of each match.
+    It turns out that such a seemingly simple task gets
+messy in the parallel world. How does a processor know what line it is really on when
+it started at some arbitrary position in the file? It does not -- not without working together with
+the processors before it. The solution given uses the model of having each processor write to a shared
+``blackboard'' when it finishes scanning its chunk. The order in which each processor writes is crucial
+in getting the correct information. The first processor must write first, then the second processor, and so on. The data written to the blackboard includes:
+    \begin{enumerate}
+    \item Matches to the pattern witnessed by the thread (line number and column offset)
+    \item The number of any new line characters seen while scanning the input, and the
+    absolute offset of each
+    \item The number of bytes read
+    \end{enumerate}
+    Every processor, except the one that was given the first chunk, must convert its relative line
+numbers to absolute line numbers. This can be done by seeing the line count written
+on the blackboard by the previous processor, and adding appropriately. Note, also, that the column offsets of matches on the
+first line of a chunk must be adjusted as well.
+
+    OpenMP's lock mechanism provides a useful way to achieve this pipelining. Each processor, except the last one, sets
+a lock corresponding to its thread ID just before it starts scanning the input. When a thread is ready to write to the blackboard, it attempts to acquire the lock numbered $thread\_ID - 1$ (unless it is the first thread). If it cannot obtain that lock, it performs a spin-wait. Threads release their locks after they have written to the blackboard.
+
+\section{Theoretical Analysis}
+    Unfortunately, the given approach to KMP string matching is not cost-optimal. As stated previously,
+attempts were not made to parallelize the first step of building the prefix function $\pi$; its running time remains $\Theta(m)$ in the parallel version. For the second step, finding matches in the input, we have
+    \[T_s = \Theta(n)\]
+    \[T_p = \Theta(\frac{n}{p} + m - 1) = \Theta(\frac{n}{p} + m)\]
+    \[S = \frac{T_s}{T_p} = \Theta(\frac{n}{\frac{n}{p} + m})\]
+and thus sub-linear speedup.
+\end{doublespace}
+
+\pagebreak
+\section{Execution Times}
+{\small
+\begin{itemize}
+\item Experiments were performed on node \#49 of the {\tt hydra.cs.gmu.edu} cluster.
+\item Results are the average of 100 successive trials.
+\item Percentage values indicate absolute speedup.
+\item Input text provided by Project Gutenberg \cite{gutenberg}.
+\end{itemize}
+}
+\vspace{1pc}
+
+\definecolor{lightergray}{gray}{.875}
+\newcommand*\lightergray{\color{lightergray}}
+\setlength\arrayrulewidth{.4mm}
+\begin{tabular}{| m{110pt} | m{60pt} | c | c | c | c | c |}
+\hline
+\cellcolor[gray]{0.6}
+& \cellcolor[gray]{0.6}
+& \cellcolor[gray]{0.6}
+& \cellcolor[gray]{0.6}  $T_p$ (\microsecond)
+& \cellcolor[gray]{0.6}  $T_p$ (\microsecond)
+& \cellcolor[gray]{0.6}  $T_p$ (\microsecond)
+& \cellcolor[gray]{0.6}  $T_p$ (\microsecond) \\
+
+\cellcolor[gray]{0.6} \multirow{-2}{*}{Input}
+& \cellcolor[gray]{0.6} \multirow{-2}{*}{Pattern}
+& \cellcolor[gray]{0.6} \multirow{-2}{*}{$T_s$ (\microsecond)}
+& \cellcolor[gray]{0.6} $p = 1$
+& \cellcolor[gray]{0.6} $p = 2$
+& \cellcolor[gray]{0.6} $p = 4$
+& \cellcolor[gray]{0.6} $p = 8$ \\
+\hline
+\cellcolor[gray]{0.7}Alexander Pope,
+& \cellcolor[gray]{0.7}
+&
+&
+&
+&
+& \\
+\cellcolor[gray]{0.7}{\em Eloisa to Abelard}
+& \cellcolor[gray]{0.7}{\em love}
+& 130 & 490 & 599 & 640 & 857 \\
+\cellcolor[gray]{0.7}$n$ = 16,164 & \cellcolor[gray]{0.7} & & & (20.3\%) & (21.7 \%) & (15.2\%) \\
+\hline
+%%%%%%
+\cellcolor[gray]{0.7}Shakespeare, & \cellcolor[gray]{0.7}{\em To be,}
+& & & & & \\
+\cellcolor[gray]{0.7}{\em Hamlet} & \cellcolor[gray]{0.7}{\em or not} &
+1,275 & 1,977 & 2,063 & 1,946 & 1,768 \\
+\cellcolor[gray]{0.7}$n$ = 193,082 & \cellcolor[gray]{0.7}{\em to be} & &
+& (61.8\%) & (65.5\%) & (72.1\%) \\
+\hline
+%%%%
+\cellcolor[gray]{0.7}\cellcolor[gray]{0.7}Homer, & \cellcolor[gray]{0.7} & & & & & \\
+\cellcolor[gray]{0.7}{\em The Iliad} & \cellcolor[gray]{0.7}{\em Greece} & 7,879 & 10,363 & 7,138 & 6,736 & 6,344 \\
+\cellcolor[gray]{0.7}$n$ = 1,213,899 & \cellcolor[gray]{0.7} & & & (110\%) & (117\%) & (124\%) \\
+\hline
+%%%%
+\cellcolor[gray]{0.7}{\em King James} & \cellcolor[gray]{0.7} & & & & & \\
+\cellcolor[gray]{0.7}{\em Bible} & \cellcolor[gray]{0.7}{\em Jerusalem} & 27,860 & 35,447 & 20,722 & 18,784 & 17,848 \\
+\cellcolor[gray]{0.7} $n$ = 4,404,445 & \cellcolor[gray]{0.7} & & & (135\%) & (148\%) & (156\%) \\
+\hline
+\end{tabular}
+\vspace{1pc}
+
+
+Given sufficiently large input text (at least a megabyte), adding threads does yield some speedup.
+
+\pagebreak
+\begin{doublespace}
+\section{String Matching on a PRAM}
+Theoretically, it is possible to find matches to $P$ in $\Theta(1)$ time on a CRCW PRAM with $mn$ processors. First, map each $p_i$ to $T_i$, $1 \le i \le n$. Have each processor check if
+$T_i$ matches $P_1$. For each processor that did find a match, tag $T_i$ as a match and map
+each $p_j$ to $T_j$, $1 < j \le m$. If some $p_j$ finds a mismatch, have it untag $T_i$ as
+a match. Of course, one would need many, many
+processors to match an input of decent size in constant time. However, there are clever techniques one can use when matching on a PRAM; these include {\em counting} and {\em duels}.
+
+
+    Consider a pattern that simply consists of a string $s$ repeated $k$ times, $k > 1$. Each processor $p_i$ ($1 \le i \le p$) can match the corresponding $s_i$ in $T$ and increment a variable {\tt count} in shared memory. A value of $k$ in {\tt count} indicates a match.
+
+
+    Duels serve to allocate processors to positions in the text where matches are most likely to occur. Consider a processor $p$ assigned to match a chunk of size $m$. If the first character scanned by $p$ is not
+$P_1$, it has no possibility of matching the pattern. $p$ loses in the ``duel'' with its sibling processors and could be reassigned to other parts of the text.
+
+
+D. Breslauer and Z. Galil \cite{BG} discuss a PRAM string matching algorithm that can run in $\Theta(s)$ time on $\frac{lm}{s}$ processors. The variable $l$ denotes the
+number of possible occurrences of $P$. The algorithm itself is quite complicated, and
+deviates greatly from most serial approaches; instead, it builds upon earlier PRAM approaches given by Vishkin \cite{vishkin-optimal} and Galil \cite{galil1985optimal}. Like KMP, it creates a function \textsc{Witness} based on
+$P$, then scans the text using the function it created. If there is any periodicity in the pattern to match, the
+PRAM algorithm takes advantage of it.
+Unlike KMP, the Breslauer-Galil algorithm is more interested
+in finding ways that the pattern \textbf{cannot} occur -- it needs to minimize $l$ as best as
+possible to be cost-optimal.
+\end{doublespace}
+
+\section{Sample Output}
+{\footnotesize
+\begin{verbatim}
+[epopelka@node49 ~/final]$ ./kmp -i /scratchpad/epopelka/eloisa.txt eternal
+/scratchpad/epopelka/eloisa.txt(153,33): In these lone walls (their days eternal bound)
+/scratchpad/epopelka/eloisa.txt(224,1): Eternal sunshine of the spotless mind!
+/scratchpad/epopelka/eloisa.txt(237,25): And melts in visions of eternal day.
+/scratchpad/epopelka/eloisa.txt(323,25): Receive, and wrap me in eternal rest!
+/scratchpad/epopelka/eloisa.txt(335,25): But all is calm in this eternal sleep;
+
+number of threads:	4
+compute prefix fn took:	0.000005s
+string matching took:	0.000717s
+total:			0.000722s
+\end{verbatim}
+}
+\begin{doublespace}
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{doublespace}
+\end{document}

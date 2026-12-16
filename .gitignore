@@ -1,0 +1,7 @@
+/build/
+/target/
+*.o
+*.class
+.DS_Store
+/kmp
+/kmp_serial
